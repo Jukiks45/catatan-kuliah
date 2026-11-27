@@ -1,0 +1,194 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #191919;
+  --color-panel: #202020;
+  --color-elevated: #2c2c2c;
+  --color-line: #2f2f2f;
+  --color-ink: #ebebeb;
+  --color-ink-secondary: #9b9a97;
+  --color-ink-muted: #6b6b6b;
+  --color-brand: #2383e2;
+  --color-rec: #eb5757;
+  --color-success: #27ae60;
+  --color-warn: #f2994a;
+}
+
+@theme inline {
+  --font-sans: var(--font-inter);
+  --font-mono: var(--font-jetbrains);
+}
+
+:root {
+  color-scheme: dark;
+  --bg-primary: #191919;
+  --bg-secondary: #202020;
+  --bg-elevated: #2c2c2c;
+  --border-subtle: #2f2f2f;
+  --text-primary: #ebebeb;
+  --text-secondary: #9b9a97;
+  --text-muted: #6b6b6b;
+  --accent-blue: #2383e2;
+  --accent-red: #eb5757;
+  --accent-green: #27ae60;
+  --accent-amber: #f2994a;
+}
+
+* {
+  border-color: var(--border-subtle);
+}
+
+html,
+body {
+  min-height: 100%;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+body {
+  font-family: var(--font-inter), ui-sans-serif, system-ui, -apple-system,
+    "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(35, 131, 226, 0.35);
+  color: #fff;
+}
+
+/* Thin, unobtrusive scrollbars in the spirit of Notion. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a3a transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #3a3a3a;
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #4a4a4a;
+}
+
+/* ---- Range slider (audio seek) ---- */
+input[type="range"].audio-seek {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--accent-blue) 0%,
+    var(--accent-blue) var(--seek-progress, 0%),
+    #3a3a3a var(--seek-progress, 0%),
+    #3a3a3a 100%
+  );
+  cursor: pointer;
+  outline: none;
+}
+input[type="range"].audio-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ebebeb;
+  border: 2px solid #202020;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+  transition: transform 120ms ease;
+}
+input[type="range"].audio-seek::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
+}
+input[type="range"].audio-seek::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ebebeb;
+  border: 2px solid #202020;
+  cursor: pointer;
+}
+
+/* ---- Animations ---- */
+@keyframes kn-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes kn-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes kn-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.animate-fade-in {
+  animation: kn-fade-in 150ms ease-out both;
+}
+.animate-slide-up {
+  animation: kn-slide-up 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+.animate-toast-in {
+  animation: kn-toast-in 180ms ease-out both;
+}
+
+/* Recording bar visualiser baseline shimmer */
+@keyframes kn-wave {
+  0%,
+  100% {
+    transform: scaleY(0.6);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+/* ---- Print / PDF export ---- */
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-area {
+    display: block !important;
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  .print-area * {
+    color: #111111 !important;
+    border-color: #dddddd !important;
+  }
+  .print-page-break {
+    break-before: page;
+  }
+  a {
+    text-decoration: underline;
+  }
+}
