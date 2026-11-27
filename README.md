@@ -13,13 +13,13 @@ Browser-based lecture recorder & summarizer. Rekam kuliah langsung dari browser,
 
 ## Fitur
 
-- **Dua sumber audio**: mikrofon saja, atau tab browser + mikrofon (Zoom/Meet/Teams Web).
+- **Dua sumber audio**: mikrofon saja (termasuk loopback **Stereo Mix Windows** untuk suara laptop), atau tab browser + mikrofon (Zoom/Meet/Teams Web).
 - **32 kbps Opus WebM** dan `MediaRecorder` timeslice 25 menit (`1.500.000 ms`).
 - **Backup IndexedDB** per potongan + peringatan `beforeunload` saat merekam.
 - **Upload langsung dari browser** ke Supabase Storage (melewati batas body Vercel 4.5 MB), lengkap dengan audio player, playback speed, dan download `?download=`.
 - **Pipeline AI**: transkripsi per potongan via Gemini → summary + action items JSON via `openrouter/free` (fallback Gemini 3.6 Flash) → simpan ke tabel `meetings`.
 - **Transkripsi Gemini**: audio WebM dikirim apa adanya (tanpa konversi), mendukung Bahasa Indonesia maupun Inggris secara otomatis.
-- **Tes mikrofon**: pilih perangkat, lihat spectrum live, status sinyal, dan peringatan hening sebelum merekam.
+- **Tes audio sebelum merekam**: pilih perangkat lalu lihat spectrum live, status sinyal, dan peringatan hening. Saat mode **Browser Tab + Mic** dipilih, tes juga membuka dialog share dan mengukur gabungan audio tab/sistem + mikrofon, bukan hanya mikrofon.
 - **Detail Notion-style**: editable title/course, metadata, audio player, tab Summary/Notes/Transcript, checklist interaktif, auto-save notes, copy transcript, export Markdown, print/PDF.
 - **Hapus permanen** baris database + file audio di Storage.
 - **Recovery**: jika tab tertutup saat merekam, potongan di IndexedDB dapat dipulihkan dari modal rekaman.
@@ -153,6 +153,7 @@ Deploy ke Vercel, lalu tambahkan semua environment variables di Project Settings
 | `503 UNAVAILABLE` dari Gemini | Model Flash sedang ramai. Transkripsi pindah ke model cadangan, ringkasan pindah ke OpenRouter/Gemini; jika semua sibuk, tunggu sebentar lalu jalankan ulang. |
 | Ringkasan gagal | Pastikan `OPENROUTER_API_KEY` (atau `GEMINI_API_KEY`) valid dan kuota masih ada. Aplikasi otomatis mencoba provider cadangan sebelum menyerah. |
 | `Rate limit` saat transkripsi | Free tier Gemini punya batas per menit. Aplikasi memberi jeda 4,5 detik antar chunk dan retry otomatis; tunggu sebentar lalu ulangi. |
-| Audio tab tidak terdeteksi | Saat dialog share, pilih tab yang benar dan centang “Share tab audio”. |
+| Suara laptop tidak terekam (Stereo Mix) | Aktifkan **Stereo Mix** di Windows Sound → Recording → Show Disabled Devices, lalu pilih perangkat itu di Tes Mikrofon dan putar audio. Jika masih hening, nonaktifkan **Audio Enhancements** pada properti perangkat. Stereo Mix hanya menangkap suara sistem, bukan mikrofon Anda. Untuk suara Anda + audio laptop sekaligus, gunakan mode **Browser Tab + Mic**. |
+| Audio tab/sistem tidak terdeteksi | Saat dialog share, pilih tab + centang “Share tab audio”, atau pilih **Entire Screen** + centang “Share system audio” (Chrome/Edge di Windows). |
 | File tidak bisa diputar setelah upload | Pastikan `Content-Type` audio/webm dan bucket public. Coba download lalu putar lokal. |
 | Vercel 413 | Pastikan potongan > 4 MB memakai jalur `audioUrl` (otomatis) dan bucket publik dapat diakses. |

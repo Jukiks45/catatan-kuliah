@@ -32,6 +32,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LevelMeter } from "@/components/LevelMeter";
 import { useToast } from "@/components/ToastProvider";
 import { StatusBadge } from "@/components/StatusBadge";
+import { isLoopbackLabel } from "@/lib/audio";
 import {
   AUDIO_BITS_PER_SECOND,
   CHUNK_TIMESLICE_MS,
@@ -111,6 +112,10 @@ export function RecorderModal({
 
   const isLocked = phase === "processing";
   const isRecording = phase === "recording";
+  const selectedDevice = recorder.inputDevices.find(
+    (device) => device.deviceId === deviceId,
+  );
+  const loopbackSelected = isLoopbackLabel(selectedDevice?.label);
 
   const refreshDevices = recorder.refreshDevices;
 
@@ -169,10 +174,12 @@ export function RecorderModal({
   useEffect(() => {
     if (!recorder.streamEnded) return;
     toast(
-      "Audio tab berhenti dibagikan. Rekaman tetap berjalan dari mikrofon.",
+      phase === "recording"
+        ? "Audio tab berhenti dibagikan. Rekaman tetap berjalan dari mikrofon."
+        : "Berbagi tab/sistem berhenti. Klik Tes Tab + Mic lagi untuk memilih sumber.",
       "warning",
     );
-  }, [recorder.streamEnded, toast]);
+  }, [recorder.streamEnded, toast, phase]);
 
   const stageIndex = useMemo(() => {
     const index = STAGES.findIndex((stage) => stage.key === progress.stage);
@@ -214,13 +221,25 @@ export function RecorderModal({
     }
     await recorder.startPreview(
       deviceId === "default" ? undefined : deviceId,
+      source,
     );
+  };
+
+  const selectSource = (next: RecordingSource) => {
+    if (next === source) return;
+    if (recorder.isPreviewing || recorder.status === "requesting") {
+      recorder.stopPreview();
+    }
+    setSource(next);
   };
 
   const handleDeviceChange = (next: string) => {
     setDeviceId(next);
     if (recorder.isPreviewing) {
-      void recorder.startPreview(next === "default" ? undefined : next);
+      void recorder.startPreview(
+        next === "default" ? undefined : next,
+        source,
+      );
     }
   };
 
@@ -575,6 +594,27 @@ export function RecorderModal({
   const downloadName = `${slugify(title || "rekaman-kuliah")}.webm`;
   const totalChunks = result?.chunks.length ?? recorder.chunkCount;
 
+  const micTestHint =
+    source === "tab-mic"
+      ? recorder.isPreviewing
+        ? recorder.silent
+          ? "Belum ada audio tab/mikrofon. Putar audio di tab yang dibagikan dan pastikan 'Share tab audio' (atau 'Share system audio') dicentang."
+          : "Audio tab + mikrofon terdeteksi. Bar mengikuti gabungan keduanya."
+        : "Klik Tes Tab + Mic, lalu pilih tab dan centang “Share tab audio”, atau pilih Entire Screen + “Share system audio”."
+      : loopbackSelected
+        ? recorder.isPreviewing
+          ? recorder.silent
+            ? "Stereo Mix belum menangkap audio. Putar video/musik di laptop, cek volume speaker, dan pastikan perangkat ini aktif di Windows Sound → Recording."
+            : "Stereo Mix menangkap audio laptop. Bar bergerak mengikuti suara speaker, bukan suara mikrofon Anda."
+          : "Klik Tes Mikrofon lalu putar audio di laptop. Jika bar diam, aktifkan Stereo Mix di Windows Sound → Recording → Show Disabled Devices."
+        : recorder.isPreviewing
+          ? recorder.silent
+            ? "Belum ada suara masuk. Bicara lebih dekat ke mikrofon, cek tombol mute, lalu pilih perangkat input lain jika bar tetap diam."
+            : recorder.signal
+              ? "Bicara seperti biasa. Bar yang bergerak menandakan suara Anda masuk ke rekaman."
+              : "Mendengarkan… coba bicara untuk melihat level suara Anda."
+          : "Klik Tes Mikrofon lalu bicara. Jika bar tidak bergerak, ganti perangkat input sebelum merekam.";
+
   return (
     <>
       <div
@@ -749,7 +789,7 @@ export function RecorderModal({
                   <div className="grid gap-2 sm:grid-cols-2">
                     <button
                       type="button"
-                      onClick={() => setSource("mic")}
+                      onClick={() => selectSource("mic")}
                       className={`flex items-start gap-3 rounded-lg border p-3 text-left transition-colors duration-150 ${
                         source === "mic"
                           ? "border-brand/60 bg-brand/[0.07]"
@@ -764,7 +804,7 @@ export function RecorderModal({
                           Mic Only
                         </span>
                         <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-muted">
-                          Kuliah tatap muka di kelas.
+                          Kuliah tatap muka, atau Stereo Mix untuk audio laptop.
                         </span>
                       </span>
                       {source === "mic" && (
@@ -773,7 +813,7 @@ export function RecorderModal({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setSource("tab-mic")}
+                      onClick={() => selectSource("tab-mic")}
                       className={`flex items-start gap-3 rounded-lg border p-3 text-left transition-colors duration-150 ${
                         source === "tab-mic"
                           ? "border-brand/60 bg-brand/[0.07]"
@@ -788,7 +828,8 @@ export function RecorderModal({
                           Browser Tab + Mic
                         </span>
                         <span className="mt-0.5 block text-[11px] leading-relaxed text-ink-muted">
-                          Kuliah online (Zoom/Meet). Pilih tab & aktifkan audio.
+                          Kuliah online/audio laptop. Centang “Share tab audio”
+                          atau “Share system audio”.
                         </span>
                       </span>
                       {source === "tab-mic" && (
@@ -824,7 +865,7 @@ export function RecorderModal({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-[12.5px] font-medium text-ink">
                       <Mic className="h-3.5 w-3.5 text-brand" />
-                      Tes Mikrofon
+                      {source === "tab-mic" ? "Tes Tab + Mic" : "Tes Mikrofon"}
                       {recorder.isPreviewing && (
                         <span
                           className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] ${
@@ -868,7 +909,11 @@ export function RecorderModal({
                       ) : (
                         <Play className="h-3 w-3 fill-current" />
                       )}
-                      {recorder.isPreviewing ? "Hentikan Tes" : "Tes Mikrofon"}
+                      {recorder.isPreviewing
+                        ? "Hentikan Tes"
+                        : source === "tab-mic"
+                          ? "Tes Tab + Mic"
+                          : "Tes Mikrofon"}
                     </button>
                   </div>
 
@@ -894,6 +939,13 @@ export function RecorderModal({
                     </span>
                   </div>
 
+                  {source === "mic" && !loopbackSelected && (
+                    <p className="mt-1.5 text-[10px] leading-relaxed text-ink-muted">
+                      Ingin merekam suara laptop? Aktifkan Stereo Mix di Windows,
+                      atau gunakan mode Browser Tab + Mic.
+                    </p>
+                  )}
+
                   <LevelMeter
                     levels={recorder.levels}
                     active={recorder.isPreviewing}
@@ -902,14 +954,37 @@ export function RecorderModal({
                   />
 
                   <p className="mt-2 text-[11px] leading-relaxed text-ink-muted">
-                    {recorder.isPreviewing
-                      ? recorder.silent
-                        ? "Belum ada suara masuk. Bicara lebih dekat ke mikrofon, cek tombol mute, lalu pilih perangkat input lain jika bar tetap diam."
-                        : recorder.signal
-                          ? "Bicara seperti biasa. Bar yang bergerak menandakan suara Anda masuk ke rekaman."
-                          : "Mendengarkan… coba bicara untuk melihat level suara Anda."
-                      : "Klik Tes Mikrofon lalu bicara. Jika bar tidak bergerak, ganti perangkat input sebelum merekam."}
+                    {micTestHint}
                   </p>
+
+                  {loopbackSelected && (
+                    <div className="mt-2 rounded-md border border-brand/25 bg-brand/5 px-2.5 py-2 text-[11px] leading-relaxed text-ink-secondary">
+                      <p className="font-medium text-brand">
+                        Stereo Mix / loopback terdeteksi
+                      </p>
+                      <p className="mt-0.5">
+                        {source === "tab-mic" ? (
+                          <>
+                            Stereo Mix sudah menangkap seluruh audio sistem.
+                            Menambahkan audio tab dapat membuat suara dobel; pilih
+                            mikrofon fisik untuk mode{" "}
+                            <span className="text-ink">Browser Tab + Mic</span>.
+                          </>
+                        ) : (
+                          <>
+                            Perangkat ini menangkap suara speaker laptop, bukan
+                            suara mikrofon Anda. Aktifkan Stereo Mix di Windows{" "}
+                            <span className="text-ink-secondary">
+                              Sound → Recording → Show Disabled Devices
+                            </span>
+                            . Untuk suara Anda + audio laptop sekaligus, gunakan
+                            mode{" "}
+                            <span className="text-ink">Browser Tab + Mic</span>.
+                          </>
+                        )}
+                      </p>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-start gap-2.5 rounded-lg border border-line bg-canvas p-3 text-[11.5px] leading-relaxed text-ink-muted">

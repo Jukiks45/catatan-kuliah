@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { deviceLabelFor, isLoopbackLabel } from "@/lib/audio";
 import {
   AUDIO_BITS_PER_SECOND,
   CHUNK_TIMESLICE_MS,
@@ -48,13 +49,61 @@ function emptyLevels() {
   return Array.from({ length: BAR_COUNT }, () => 0.05);
 }
 
-function micConstraints(deviceId?: string): MediaTrackConstraints {
+function micConstraints(
+  deviceId?: string,
+  loopback = false,
+): MediaTrackConstraints {
+  const device = deviceId ? { deviceId: { exact: deviceId } } : {};
+  if (loopback) {
+    // Stereo Mix already contains the final system mix. Echo cancellation can
+    // cancel it against the speaker reference, while noise suppression/AGC can
+    // pump or gate music and video audio.
+    return {
+      ...device,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      channelCount: { ideal: 2 },
+    };
+  }
   return {
-    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    ...device,
     echoCancellation: true,
     noiseSuppression: true,
     autoGainControl: true,
   };
+}
+
+async function openDisplayAudioStream(): Promise<MediaStream> {
+  let displayStream: MediaStream;
+  try {
+    displayStream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      // Tab/system audio is already a clean mix; keep Chrome from applying
+      // echo cancellation to it.
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false,
+      },
+    });
+  } catch (displayError) {
+    throw new Error(
+      displayError instanceof Error &&
+        displayError.name === "NotAllowedError"
+        ? "Izin berbagi tab/sistem dibatalkan. Pilih tab lalu centang 'Share tab audio', atau pilih Entire Screen lalu centang 'Share system audio'."
+        : "Tidak dapat menangkap audio tab/sistem. Pastikan Anda memilih tab/screen dan mencentang opsi berbagi audio.",
+    );
+  }
+
+  if (!displayStream.getAudioTracks().length) {
+    displayStream.getTracks().forEach((track) => track.stop());
+    throw new Error(
+      "Audio tab/sistem tidak terdeteksi. Saat dialog share: untuk tab centang 'Share tab audio'; untuk Entire Screen centang 'Share system audio' (Chrome/Edge di Windows).",
+    );
+  }
+
+  return displayStream;
 }
 
 function micErrorMessage(error: unknown): string {
@@ -94,6 +143,7 @@ export function useAudioRecorder() {
   const [streamEnded, setStreamEnded] = useState(false);
   const [inputDevices, setInputDevices] = useState<MediaDeviceInfo[]>([]);
 
+  const inputDevicesRef = useRef<MediaDeviceInfo[]>([]);
   const statusRef = useRef<RecorderStatus>("idle");
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamsRef = useRef<MediaStream[]>([]);
@@ -215,19 +265,55 @@ export function useAudioRecorder() {
   const refreshDevices = useCallback(async () => {
     if (typeof navigator === "undefined" || !navigator.mediaDevices) return;
     try {
-      const devices = await navigator.mediaDevices.enumerateDevices();
-      setInputDevices(devices.filter((device) => device.kind === "audioinput"));
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (device) => device.kind === "audioinput",
+      );
+      inputDevicesRef.current = devices;
+      setInputDevices(devices);
     } catch {
       // Enumeration is optional; permission may still be pending.
     }
   }, []);
 
   /**
-   * Opens the microphone (without recording) and drives the level meter so the
-   * user can verify that their voice is actually being captured.
+   * Opens the selected input. Loopback devices (Stereo Mix, VB-Cable, etc.)
+   * bypass the mic DSP chain so Chrome does not cancel the system audio we are
+   * trying to record. Device labels are hidden until microphone permission is
+   * granted, so we may need to re-open once the track label reveals a loopback
+   * device.
+   */
+  const openMicStream = useCallback(
+    async (deviceId?: string) => {
+      const knownLabel = deviceLabelFor(inputDevicesRef.current, deviceId);
+      const loopback = isLoopbackLabel(knownLabel);
+      let stream = await navigator.mediaDevices.getUserMedia({
+        audio: micConstraints(deviceId, loopback),
+        video: false,
+      });
+
+      if (!loopback) {
+        const actualLabel = stream.getAudioTracks()[0]?.label ?? "";
+        if (isLoopbackLabel(actualLabel)) {
+          stream.getTracks().forEach((track) => track.stop());
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: micConstraints(deviceId, true),
+            video: false,
+          });
+        }
+      }
+
+      return stream;
+    },
+    [],
+  );
+
+  /**
+   * Opens the selected source (microphone, or mic + tab/system audio) without
+   * recording and drives the level meter so the user can verify their setup
+   * before starting a real recording.
    */
   const startPreview = useCallback(
-    async (deviceId?: string) => {
+    async (deviceId?: string, source: RecordingSource = "mic") => {
       if (
         statusRef.current === "recording" ||
         statusRef.current === "paused" ||
@@ -249,15 +335,44 @@ export function useAudioRecorder() {
       updateStatus("requesting");
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: micConstraints(deviceId),
-          video: false,
-        });
+        // Request tab/system audio first: getDisplayMedia needs the click's
+        // transient activation, which may expire while the mic permission
+        // prompt is open.
+        let displayStream: MediaStream | null = null;
+        if (source === "tab-mic") {
+          try {
+            displayStream = await openDisplayAudioStream();
+          } catch (displayError) {
+            cleanupMedia();
+            if (token !== previewTokenRef.current) return;
+            updateStatus("idle");
+            setError(
+              displayError instanceof Error
+                ? displayError.message
+                : "Tidak dapat menangkap audio tab/sistem.",
+            );
+            return;
+          }
+          if (token !== previewTokenRef.current) {
+            displayStream.getTracks().forEach((track) => track.stop());
+            return;
+          }
+          streamsRef.current.push(displayStream);
+
+          const videoTrack = displayStream.getVideoTracks()[0];
+          if (videoTrack) {
+            videoTrack.addEventListener("ended", () => {
+              if (statusRef.current === "previewing") setStreamEnded(true);
+            });
+          }
+        }
+
+        const micStream = await openMicStream(deviceId);
         if (token !== previewTokenRef.current) {
-          stream.getTracks().forEach((track) => track.stop());
+          micStream.getTracks().forEach((track) => track.stop());
           return;
         }
-        streamsRef.current.push(stream);
+        streamsRef.current.push(micStream);
 
         const context = new AudioContext();
         audioContextRef.current = context;
@@ -266,19 +381,25 @@ export function useAudioRecorder() {
         }
         if (context.state !== "running") {
           throw new Error(
-            "Browser memblokir pemrosesan audio. Muat ulang halaman lalu coba Tes Mikrofon lagi.",
+            "Browser memblokir pemrosesan audio. Muat ulang halaman lalu coba Tes Audio lagi.",
           );
         }
         if (token !== previewTokenRef.current) return;
 
-        const source = context.createMediaStreamSource(stream);
+        const micSource = context.createMediaStreamSource(micStream);
         const analyser = context.createAnalyser();
         analyser.fftSize = 512;
         analyser.smoothingTimeConstant = 0.75;
+
+        micSource.connect(analyser);
+        if (displayStream) {
+          const tabSource = context.createMediaStreamSource(displayStream);
+          tabSource.connect(analyser);
+        }
+
         // Pull the graph through a silent gain so the analyser keeps updating.
         const keepAlive = context.createGain();
         keepAlive.gain.value = 0;
-        source.connect(analyser);
         analyser.connect(keepAlive);
         keepAlive.connect(context.destination);
         analyserRef.current = analyser;
@@ -294,7 +415,7 @@ export function useAudioRecorder() {
         setError(micErrorMessage(previewError));
       }
     },
-    [cleanupMedia, refreshDevices, startMeter, updateStatus],
+    [cleanupMedia, openMicStream, refreshDevices, startMeter, updateStatus],
   );
 
   const stopPreview = useCallback(() => {
@@ -357,37 +478,21 @@ export function useAudioRecorder() {
       let displayStream: MediaStream | null = null;
 
       try {
-        micStream = await navigator.mediaDevices.getUserMedia({
-          audio: micConstraints(options.deviceId),
-          video: false,
-        });
+        const wantsTab = options.source === "tab-mic";
+
+        // Request the share picker first so it keeps the click's transient
+        // activation; the mic permission prompt may otherwise invalidate it.
+        if (wantsTab) {
+          displayStream = await openDisplayAudioStream();
+          streamsRef.current.push(displayStream);
+        }
+
+        micStream = await openMicStream(options.deviceId);
         streamsRef.current.push(micStream);
 
         let recordedStream: MediaStream = micStream;
 
-        if (options.source === "tab-mic") {
-          try {
-            displayStream = await navigator.mediaDevices.getDisplayMedia({
-              video: true,
-              audio: true,
-            });
-          } catch (displayError) {
-            micStream.getTracks().forEach((track) => track.stop());
-            throw new Error(
-              displayError instanceof Error &&
-                displayError.name === "NotAllowedError"
-                ? "Izin berbagi tab dibatalkan. Pilih tab kuliah dan aktifkan 'Bagikan audio tab'."
-                : "Tidak dapat menangkap audio tab. Pastikan Anda memilih tab dan mencentang 'Share tab audio'.",
-            );
-          }
-
-          streamsRef.current.push(displayStream);
-          const displayAudioTracks = displayStream.getAudioTracks();
-          if (!displayAudioTracks.length) {
-            throw new Error(
-              "Audio tab tidak terdeteksi. Saat memilih tab, aktifkan opsi 'Bagikan audio tab' (Share tab audio).",
-            );
-          }
+        if (wantsTab && displayStream) {
 
           const context = new AudioContext();
           audioContextRef.current = context;
@@ -531,7 +636,14 @@ export function useAudioRecorder() {
           : new Error(message);
       }
     },
-    [cleanupMedia, refreshDevices, startMeter, startTimer, updateStatus],
+    [
+      cleanupMedia,
+      openMicStream,
+      refreshDevices,
+      startMeter,
+      startTimer,
+      updateStatus,
+    ],
   );
 
   const pause = useCallback(() => {
